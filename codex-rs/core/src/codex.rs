@@ -854,6 +854,7 @@ async fn submission_loop(
                         approval_policy,
                         sandbox_policy.clone(),
                         config.include_plan_tool,
+                        config.include_web_search_tool,
                     ),
                     tx_event: tx_event.clone(),
                     user_instructions,

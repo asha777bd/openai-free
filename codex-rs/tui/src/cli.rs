@@ -23,6 +23,10 @@ pub struct Cli {
     #[arg(long = "oss", default_value_t = false)]
     pub oss: bool,
 
+    /// Enable OpenAI Responses web search tool.
+    #[arg(long = "search", default_value_t = false)]
+    pub search: bool,
+
     /// Configuration profile from config.toml to specify default options.
     #[arg(long = "profile", short = 'p')]
     pub config_profile: Option<String>,

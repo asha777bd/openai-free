@@ -121,6 +121,7 @@ pub async fn run_main(
         include_plan_tool: Some(true),
         disable_response_storage: cli.oss.then_some(true),
         show_raw_agent_reasoning: cli.oss.then_some(true),
+        include_web_search_tool: cli.search.then_some(true),
     };
 
     // Parse `-c` overrides from the CLI.
