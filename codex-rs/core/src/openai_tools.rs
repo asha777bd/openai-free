@@ -511,6 +511,62 @@ mod tests {
     }
 
     #[test]
+    fn test_web_search_included_when_enabled() {
+        let model_family = find_family_for_model("o3").expect("o3 model family");
+        let cfg = ToolsConfig::new(
+            &model_family,
+            AskForApproval::Never,
+            SandboxPolicy::ReadOnly,
+            false,
+            true,
+        );
+        let tools = get_openai_tools(&cfg, Some(HashMap::new()));
+        assert!(tools.iter().any(|t| matches!(t, OpenAiTool::WebSearch {})));
+    }
+
+    #[test]
+    fn test_web_search_omitted_when_disabled() {
+        let model_family = find_family_for_model("o3").expect("o3 model family");
+        let cfg = ToolsConfig::new(
+            &model_family,
+            AskForApproval::Never,
+            SandboxPolicy::ReadOnly,
+            false,
+            false,
+        );
+        let tools = get_openai_tools(&cfg, Some(HashMap::new()));
+        assert!(!tools.iter().any(|t| matches!(t, OpenAiTool::WebSearch {})));
+    }
+
+    #[test]
+    fn test_responses_json_includes_web_search() {
+        let tools = vec![OpenAiTool::WebSearch {}];
+        let json = create_tools_json_for_responses_api(&tools).expect("serialize");
+        assert_eq!(json.len(), 1);
+        assert_eq!(json[0].get("type").and_then(|v| v.as_str()), Some("web_search"));
+    }
+
+    #[test]
+    fn test_chat_completions_filters_non_function_tools() {
+        let tools = vec![
+            OpenAiTool::WebSearch {},
+            OpenAiTool::Function(ResponsesApiTool {
+                name: "foo".to_string(),
+                description: String::new(),
+                strict: false,
+                parameters: JsonSchema::Object {
+                    properties: BTreeMap::new(),
+                    required: None,
+                    additional_properties: None,
+                },
+            }),
+        ];
+        let json = create_tools_json_for_chat_completions_api(&tools).expect("serialize");
+        assert_eq!(json.len(), 1);
+        assert_eq!(json[0].get("type").and_then(|v| v.as_str()), Some("function"));
+    }
+
+    #[test]
     fn test_get_openai_tools() {
         let model_family = find_family_for_model("codex-mini-latest")
             .expect("codex-mini-latest should be a valid model family");
