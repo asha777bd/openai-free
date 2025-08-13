@@ -543,7 +543,10 @@ mod tests {
         let tools = vec![OpenAiTool::WebSearch {}];
         let json = create_tools_json_for_responses_api(&tools).expect("serialize");
         assert_eq!(json.len(), 1);
-        assert_eq!(json[0].get("type").and_then(|v| v.as_str()), Some("web_search"));
+        assert_eq!(
+            json[0].get("type").and_then(|v| v.as_str()),
+            Some("web_search")
+        );
     }
 
     #[test]
@@ -563,7 +566,10 @@ mod tests {
         ];
         let json = create_tools_json_for_chat_completions_api(&tools).expect("serialize");
         assert_eq!(json.len(), 1);
-        assert_eq!(json[0].get("type").and_then(|v| v.as_str()), Some("function"));
+        assert_eq!(
+            json[0].get("type").and_then(|v| v.as_str()),
+            Some("function")
+        );
     }
 
     #[test]
