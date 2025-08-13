@@ -52,7 +52,6 @@ impl ToolsConfig {
         approval_policy: AskForApproval,
         sandbox_policy: SandboxPolicy,
         include_plan_tool: bool,
-        include_apply_patch_tool: bool,
     ) -> Self {
         let mut shell_type = if model_family.uses_local_shell_tool {
             ConfigShellToolType::LocalShell
@@ -68,7 +67,7 @@ impl ToolsConfig {
         Self {
             shell_type,
             plan_tool: include_plan_tool,
-            apply_patch_tool: include_apply_patch_tool,
+            apply_patch_tool: model_family.uses_apply_patch_tool,
         }
     }
 }
@@ -238,11 +237,16 @@ The shell tool is used to execute shell commands.
     })
 }
 
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ApplyPatchToolArgs {
+    pub(crate) input: String,
+}
+
 fn create_apply_patch_tool() -> OpenAiTool {
     // Minimal schema: one required string argument containing the patch body
     let mut properties = BTreeMap::new();
     properties.insert(
-        "patch".to_string(),
+        "input".to_string(),
         JsonSchema::String {
             description: Some(r#"The entire contents of the apply_patch command"#.to_string()),
         },
@@ -592,7 +596,6 @@ mod tests {
             AskForApproval::Never,
             SandboxPolicy::ReadOnly,
             true,
-            false,
         );
         let tools = get_openai_tools(&config, Some(HashMap::new()));
 
@@ -607,7 +610,6 @@ mod tests {
             AskForApproval::Never,
             SandboxPolicy::ReadOnly,
             true,
-            false,
         );
         let tools = get_openai_tools(&config, Some(HashMap::new()));
 
@@ -621,7 +623,6 @@ mod tests {
             &model_family,
             AskForApproval::Never,
             SandboxPolicy::ReadOnly,
-            false,
             false,
         );
         let tools = get_openai_tools(
@@ -716,7 +717,6 @@ mod tests {
             AskForApproval::Never,
             SandboxPolicy::ReadOnly,
             false,
-            false,
         );
 
         let tools = get_openai_tools(
@@ -772,7 +772,6 @@ mod tests {
             AskForApproval::Never,
             SandboxPolicy::ReadOnly,
             false,
-            false,
         );
 
         let tools = get_openai_tools(
@@ -822,7 +821,6 @@ mod tests {
             &model_family,
             AskForApproval::Never,
             SandboxPolicy::ReadOnly,
-            false,
             false,
         );
 
@@ -876,7 +874,6 @@ mod tests {
             &model_family,
             AskForApproval::Never,
             SandboxPolicy::ReadOnly,
-            false,
             false,
         );
 
