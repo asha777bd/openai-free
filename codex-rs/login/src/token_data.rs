@@ -3,23 +3,51 @@ use serde::Deserialize;
 use serde::Serialize;
 use thiserror::Error;
 
-#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(try_from = "TokenDataDe")]
 pub struct TokenData {
-    /// Flat info parsed from the JWT in auth.json.
-    #[serde(deserialize_with = "deserialize_id_token")]
+    /// Flat info parsed from the JWT in auth.json (not serialized).
+    #[serde(skip)]
     pub id_token: IdTokenInfo,
-
+    /// Raw JWT string used for serialization as `tokens.id_token` on disk.
+    #[serde(rename = "id_token")]
+    pub id_token_raw: String,
     /// This is a JWT.
     pub access_token: String,
-
     pub refresh_token: String,
-
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
 }
 
+impl PartialEq for TokenData {
+    fn eq(&self, other: &Self) -> bool {
+        self.id_token == other.id_token
+            && self.access_token == other.access_token
+            && self.refresh_token == other.refresh_token
+            && self.account_id == other.account_id
+    }
+}
+
+impl Eq for TokenData {}
+/// Returns true if this is a plan that should use the traditional
+/// "metered" billing via an API key.
 impl TokenData {
-    /// Returns true if this is a plan that should use the traditional
-    /// "metered" billing via an API key.
+    pub fn from_raw(
+        id_token_raw: String,
+        access_token: String,
+        refresh_token: String,
+        account_id: Option<String>,
+    ) -> Result<Self, IdTokenInfoError> {
+        let id_token = parse_id_token(&id_token_raw)?;
+        Ok(Self {
+            id_token,
+            id_token_raw,
+            access_token,
+            refresh_token,
+            account_id,
+        })
+    }
+
     pub(crate) fn is_plan_that_should_use_api_key(&self) -> bool {
         self.id_token
             .chatgpt_plan_type
@@ -28,13 +56,35 @@ impl TokenData {
     }
 }
 
+#[derive(Deserialize)]
+struct TokenDataDe {
+    #[serde(rename = "id_token")]
+    id_token_raw: String,
+    access_token: String,
+    refresh_token: String,
+    #[serde(default)]
+    account_id: Option<String>,
+}
+
+impl TryFrom<TokenDataDe> for TokenData {
+    type Error = IdTokenInfoError;
+
+    fn try_from(de: TokenDataDe) -> Result<Self, Self::Error> {
+        let id_token = parse_id_token(&de.id_token_raw)?;
+        Ok(TokenData {
+            id_token,
+            id_token_raw: de.id_token_raw,
+            access_token: de.access_token,
+            refresh_token: de.refresh_token,
+            account_id: de.account_id,
+        })
+    }
+}
+
 /// Flat subset of useful claims in id_token from auth.json.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct IdTokenInfo {
     pub email: Option<String>,
-    /// The ChatGPT subscription plan type
-    /// (e.g., "free", "plus", "pro", "business", "enterprise", "edu").
-    /// (Note: ae has not verified that those are the exact values.)
     pub(crate) chatgpt_plan_type: Option<PlanType>,
 }
 
@@ -88,19 +138,7 @@ pub(crate) enum KnownPlan {
     Edu,
 }
 
-#[derive(Deserialize)]
-struct IdClaims {
-    #[serde(default)]
-    email: Option<String>,
-    #[serde(rename = "https://api.openai.com/auth", default)]
-    auth: Option<AuthClaims>,
-}
-
-#[derive(Deserialize)]
-struct AuthClaims {
-    #[serde(default)]
-    chatgpt_plan_type: Option<PlanType>,
-}
+// Removed duplicate IdClaims/AuthClaims in favor of unified helpers below
 
 #[derive(Debug, Error)]
 pub enum IdTokenInfoError {
@@ -113,28 +151,105 @@ pub enum IdTokenInfoError {
 }
 
 pub(crate) fn parse_id_token(id_token: &str) -> Result<IdTokenInfo, IdTokenInfoError> {
-    // JWT format: header.payload.signature
-    let mut parts = id_token.split('.');
-    let (_header_b64, payload_b64, _sig_b64) = match (parts.next(), parts.next(), parts.next()) {
-        (Some(h), Some(p), Some(s)) if !h.is_empty() && !p.is_empty() && !s.is_empty() => (h, p, s),
-        _ => return Err(IdTokenInfoError::InvalidFormat),
-    };
-
-    let payload_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload_b64)?;
-    let claims: IdClaims = serde_json::from_slice(&payload_bytes)?;
-
+    // Reuse the generic JWT parsing helpers to extract fields
+    let payload = decode_jwt_payload(id_token).ok_or(IdTokenInfoError::InvalidFormat)?;
+    // Reuse AuthOuterClaims instead of a local struct to avoid duplication
+    let claims: AuthOuterClaims = serde_json::from_slice(&payload)?;
     Ok(IdTokenInfo {
         email: claims.email,
         chatgpt_plan_type: claims.auth.and_then(|a| a.chatgpt_plan_type),
     })
 }
 
-fn deserialize_id_token<'de, D>(deserializer: D) -> Result<IdTokenInfo, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let s = String::deserialize(deserializer)?;
-    parse_id_token(&s).map_err(serde::de::Error::custom)
+// -------- Helpers for parsing OpenAI auth claims from arbitrary JWTs --------
+
+#[derive(Default, Deserialize)]
+struct AuthOuterClaims {
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(rename = "https://api.openai.com/auth", default)]
+    auth: Option<AuthInnerClaims>,
+}
+
+#[derive(Default, Deserialize, Clone)]
+struct AuthInnerClaims {
+    #[serde(default)]
+    chatgpt_account_id: Option<String>,
+    #[serde(default)]
+    organization_id: Option<String>,
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    completed_platform_onboarding: Option<bool>,
+    #[serde(default)]
+    is_org_owner: Option<bool>,
+    #[serde(default)]
+    chatgpt_plan_type: Option<PlanType>,
+}
+
+fn decode_jwt_payload(token: &str) -> Option<Vec<u8>> {
+    let mut parts = token.split('.');
+    let _header = parts.next();
+    let payload_b64 = parts.next();
+    let _sig = parts.next();
+    payload_b64.and_then(|p| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(p)
+            .ok()
+    })
+}
+
+fn parse_auth_inner_claims(token: &str) -> AuthInnerClaims {
+    decode_jwt_payload(token)
+        .and_then(|bytes| serde_json::from_slice::<AuthOuterClaims>(&bytes).ok())
+        .and_then(|o| o.auth)
+        .unwrap_or_default()
+}
+
+/// Extracts commonly used claims from ID and access tokens.
+/// - account_id is taken from the ID token.
+/// - org_id/project_id prefer ID token, falling back to access token.
+/// - plan_type comes from the access token (as lowercase string).
+/// - needs_setup is computed from (completed_platform_onboarding, is_org_owner)
+pub(crate) fn extract_login_context_from_tokens(
+    id_token: &str,
+    access_token: &str,
+) -> (
+    Option<String>, // account_id
+    Option<String>, // org_id
+    Option<String>, // project_id
+    bool,           // needs_setup
+    Option<String>, // plan_type
+) {
+    let id_inner = parse_auth_inner_claims(id_token);
+    let access_inner = parse_auth_inner_claims(access_token);
+
+    let account_id = id_inner.chatgpt_account_id.clone();
+    let org_id = id_inner
+        .organization_id
+        .clone()
+        .or_else(|| access_inner.organization_id.clone());
+    let project_id = id_inner
+        .project_id
+        .clone()
+        .or_else(|| access_inner.project_id.clone());
+
+    let completed_onboarding = id_inner
+        .completed_platform_onboarding
+        .or(access_inner.completed_platform_onboarding)
+        .unwrap_or(false);
+    let is_org_owner = id_inner
+        .is_org_owner
+        .or(access_inner.is_org_owner)
+        .unwrap_or(false);
+    let needs_setup = !completed_onboarding && is_org_owner;
+
+    let plan_type = access_inner
+        .chatgpt_plan_type
+        .as_ref()
+        .map(PlanType::as_string);
+
+    (account_id, org_id, project_id, needs_setup, plan_type)
 }
 
 #[cfg(test)]
