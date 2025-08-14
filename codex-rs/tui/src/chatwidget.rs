@@ -288,12 +288,12 @@ impl ChatWidget<'_> {
     }
 
     fn on_web_search_begin(&mut self, _ev: WebSearchBeginEvent) {
-        // Intentionally no-op in core-only PR; TUI header toggle moved to separate PR.
+        self.bottom_pane.set_status_header("Searching");
         self.mark_needs_redraw();
     }
 
     fn on_web_search_end(&mut self, _ev: WebSearchEndEvent) {
-        // Intentionally no-op in core-only PR; TUI header toggle moved to separate PR.
+        self.bottom_pane.set_status_header("Working");
         self.mark_needs_redraw();
     }
 
@@ -489,6 +489,8 @@ impl ChatWidget<'_> {
                 .unwrap_or(false),
             ev.result,
         ));
+        // Restore default header after tool completes.
+        self.bottom_pane.set_status_header("Working");
     }
     fn interrupt_running_task(&mut self) {
         if self.bottom_pane.is_task_running() {
