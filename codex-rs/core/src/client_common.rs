@@ -1,5 +1,6 @@
 use crate::config_types::ReasoningEffort as ReasoningEffortConfig;
 use crate::config_types::ReasoningSummary as ReasoningSummaryConfig;
+use crate::config_types::SandboxMode;
 use crate::error::Result;
 use crate::model_family::ModelFamily;
 use crate::models::ContentItem;
@@ -35,7 +36,7 @@ const USER_INSTRUCTIONS_END: &str = "\n\n</user_instructions>";
 pub(crate) struct EnvironmentContext {
     pub cwd: PathBuf,
     pub approval_policy: AskForApproval,
-    pub sandbox_policy: SandboxPolicy,
+    pub sandbox_mode: SandboxMode,
 }
 
 impl Display for EnvironmentContext {

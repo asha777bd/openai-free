@@ -875,6 +875,7 @@ async fn submission_loop(
                         approval_policy,
                         sandbox_policy.clone(),
                         config.include_plan_tool,
+                        config.include_apply_patch_tool,
                     ),
                     tx_event: tx_event.clone(),
                     ctrl_c: Arc::clone(&ctrl_c),
