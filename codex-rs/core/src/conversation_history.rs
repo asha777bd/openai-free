@@ -112,7 +112,7 @@ fn is_api_message(message: &ResponseItem) -> bool {
         | ResponseItem::FunctionCall { .. }
         | ResponseItem::LocalShellCall { .. }
         | ResponseItem::Reasoning { .. } => true,
-        ResponseItem::Other => false,
+        ResponseItem::WebSearch { .. } | ResponseItem::Other => false,
     }
 }
 

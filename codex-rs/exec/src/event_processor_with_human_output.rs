@@ -522,6 +522,9 @@ impl EventProcessor for EventProcessorWithHumanOutput {
             EventMsg::GetHistoryEntryResponse(_) => {
                 // Currently ignored in exec output.
             }
+            EventMsg::WebSearchBegin(_) | EventMsg::WebSearchEnd(_) => {
+                // No-op in exec output mode.
+            }
             EventMsg::ShutdownComplete => return CodexStatus::Shutdown,
         }
         CodexStatus::Running

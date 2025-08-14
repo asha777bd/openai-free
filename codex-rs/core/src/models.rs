@@ -42,6 +42,14 @@ pub enum ResponseItem {
         role: String,
         content: Vec<ContentItem>,
     },
+    WebSearch {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        call_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+    },
     Reasoning {
         id: String,
         summary: Vec<ReasoningItemReasoningSummary>,

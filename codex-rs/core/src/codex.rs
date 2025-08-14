@@ -64,6 +64,7 @@ use crate::models::ReasoningItemReasoningSummary;
 use crate::models::ResponseInputItem;
 use crate::models::ResponseItem;
 use crate::models::ShellToolCallParams;
+use crate::openai_tools::OpenAiTool;
 use crate::openai_tools::ToolsConfig;
 use crate::openai_tools::get_openai_tools;
 use crate::parse_command::parse_command;
@@ -96,6 +97,8 @@ use crate::protocol::SessionConfiguredEvent;
 use crate::protocol::Submission;
 use crate::protocol::TaskCompleteEvent;
 use crate::protocol::TurnDiffEvent;
+use crate::protocol::WebSearchBeginEvent;
+use crate::protocol::WebSearchEndEvent;
 use crate::rollout::RolloutRecorder;
 use crate::safety::SafetyCheck;
 use crate::safety::assess_command_safety;
@@ -866,6 +869,7 @@ async fn submission_loop(
                         approval_policy,
                         sandbox_policy.clone(),
                         config.include_plan_tool,
+                        config.include_web_search_tool,
                     ),
                     tx_event: tx_event.clone(),
                     user_instructions,
@@ -1261,10 +1265,18 @@ async fn run_turn(
     sub_id: String,
     input: Vec<ResponseItem>,
 ) -> CodexResult<Vec<ProcessedResponseItem>> {
-    let tools = get_openai_tools(
+    let mut tools = get_openai_tools(
         &sess.tools_config,
         Some(sess.mcp_connection_manager.list_all_tools()),
     );
+
+    // Disable web_search for non‑OpenAI providers.
+    let provider = sess.client.get_provider();
+    if provider.name != "OpenAI" {
+        tools.retain(|t| !matches!(t, OpenAiTool::WebSearch { .. }));
+    }
+
+    // Approval is requested on-demand when the model attempts web_search (on added item).
 
     let prompt = Prompt {
         input,
@@ -1337,6 +1349,8 @@ async fn try_run_turn(
     sub_id: &str,
     prompt: &Prompt,
 ) -> CodexResult<Vec<ProcessedResponseItem>> {
+    // Track whether the user has already approved a web search for this turn.
+    let mut web_search_approved_for_this_turn = false;
     // call_ids that are part of this response.
     let completed_call_ids = prompt
         .input
@@ -1422,10 +1436,63 @@ async fn try_run_turn(
         match event {
             ResponseEvent::Created => {}
             ResponseEvent::OutputItemDone(item) => {
+                if let ResponseItem::WebSearch { id, call_id, .. } = &item {
+                    let cid = call_id
+                        .clone()
+                        .or_else(|| id.clone())
+                        .unwrap_or_else(|| Uuid::new_v4().to_string());
+                    let _ = sess
+                        .tx_event
+                        .send(Event {
+                            id: sub_id.to_string(),
+                            msg: EventMsg::WebSearchEnd(WebSearchEndEvent { call_id: cid }),
+                        })
+                        .await;
+                }
                 let response =
                     handle_response_item(sess, turn_diff_tracker, sub_id, item.clone()).await?;
 
                 output.push(ProcessedResponseItem { item, response });
+            }
+            ResponseEvent::OutputItemAdded(item) => {
+                if let ResponseItem::WebSearch { id, call_id, .. } = &item {
+                    // Ask only once per turn; some providers emit multiple incremental
+                    // web_search status events (e.g., "searching").
+                    if !web_search_approved_for_this_turn
+                        && !matches!(sess.approval_policy, AskForApproval::Never)
+                    {
+                        let call_id_for_approval = Uuid::new_v4().to_string();
+                        let rx = sess
+                            .request_command_approval(
+                                sub_id.to_string(),
+                                call_id_for_approval,
+                                vec!["web_search".to_string(), "run".to_string()],
+                                sess.cwd.clone(),
+                                Some("Allow the model to run a web search now".to_string()),
+                            )
+                            .await;
+
+                        match rx.await.unwrap_or_default() {
+                            ReviewDecision::Approved | ReviewDecision::ApprovedForSession => {
+                                web_search_approved_for_this_turn = true;
+                            }
+                            ReviewDecision::Denied | ReviewDecision::Abort => {
+                                return Err(CodexErr::Stream("web search rejected by user".into()));
+                            }
+                        }
+                    }
+                    let cid = call_id
+                        .clone()
+                        .or_else(|| id.clone())
+                        .unwrap_or_else(|| Uuid::new_v4().to_string());
+                    let _ = sess
+                        .tx_event
+                        .send(Event {
+                            id: sub_id.to_string(),
+                            msg: EventMsg::WebSearchBegin(WebSearchBeginEvent { call_id: cid }),
+                        })
+                        .await;
+                }
             }
             ResponseEvent::Completed {
                 response_id: _,
@@ -1696,7 +1763,7 @@ async fn handle_response_item(
             debug!("unexpected FunctionCallOutput from stream");
             None
         }
-        ResponseItem::Other => None,
+        ResponseItem::WebSearch { .. } | ResponseItem::Other => None,
     };
     Ok(output)
 }

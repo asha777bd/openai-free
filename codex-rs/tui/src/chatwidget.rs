@@ -26,6 +26,8 @@ use codex_core::protocol::PatchApplyBeginEvent;
 use codex_core::protocol::TaskCompleteEvent;
 use codex_core::protocol::TokenUsage;
 use codex_core::protocol::TurnDiffEvent;
+use codex_core::protocol::WebSearchBeginEvent;
+use codex_core::protocol::WebSearchEndEvent;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use ratatui::buffer::Buffer;
@@ -285,6 +287,16 @@ impl ChatWidget<'_> {
         self.app_event_tx.send(AppEvent::ExitRequest);
     }
 
+    fn on_web_search_begin(&mut self, _ev: WebSearchBeginEvent) {
+        self.bottom_pane.set_status_header("Searching");
+        self.mark_needs_redraw();
+    }
+
+    fn on_web_search_end(&mut self, _ev: WebSearchEndEvent) {
+        self.bottom_pane.set_status_header("Working");
+        self.mark_needs_redraw();
+    }
+
     fn on_turn_diff(&mut self, unified_diff: String) {
         debug!("TurnDiffEvent: {unified_diff}");
     }
@@ -477,6 +489,8 @@ impl ChatWidget<'_> {
                 .unwrap_or(false),
             ev.result,
         ));
+        // Restore default header after tool completes.
+        self.bottom_pane.set_status_header("Working");
     }
     fn interrupt_running_task(&mut self) {
         if self.bottom_pane.is_task_running() {
@@ -654,6 +668,8 @@ impl ChatWidget<'_> {
             EventMsg::ExecCommandEnd(ev) => self.on_exec_command_end(ev),
             EventMsg::McpToolCallBegin(ev) => self.on_mcp_tool_call_begin(ev),
             EventMsg::McpToolCallEnd(ev) => self.on_mcp_tool_call_end(ev),
+            EventMsg::WebSearchBegin(ev) => self.on_web_search_begin(ev),
+            EventMsg::WebSearchEnd(ev) => self.on_web_search_end(ev),
             EventMsg::GetHistoryEntryResponse(ev) => self.on_get_history_entry_response(ev),
             EventMsg::ShutdownComplete => self.on_shutdown_complete(),
             EventMsg::TurnDiff(TurnDiffEvent { unified_diff }) => self.on_turn_diff(unified_diff),

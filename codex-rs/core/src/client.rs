@@ -430,6 +430,33 @@ async fn process_sse<S>(
         };
 
         match event.kind.as_str() {
+            // OpenAI Responses web_search tool lifecycle emits dedicated events like
+            // "response.web_search_call.searching" and (in some cases) a terminal event.
+            // Synthesize WebSearch items so higher layers can uniformly gate/visualize.
+            kind if kind.starts_with("response.web_search_call.") => {
+                let status = if kind.ends_with(".searching") {
+                    Some("searching".to_string())
+                } else if kind.ends_with(".completed") || kind.ends_with(".done") {
+                    Some("done".to_string())
+                } else {
+                    None
+                };
+
+                let item = ResponseItem::WebSearch {
+                    id: None,
+                    call_id: None,
+                    status,
+                };
+
+                // Treat explicit searching as Added; explicit completed/done as Done; others as Added.
+                if kind.ends_with(".completed") || kind.ends_with(".done") {
+                    let _ = tx_event.send(Ok(ResponseEvent::OutputItemDone(item))).await;
+                } else {
+                    let _ = tx_event
+                        .send(Ok(ResponseEvent::OutputItemAdded(item)))
+                        .await;
+                }
+            }
             // Individual output item finalised. Forward immediately so the
             // rest of the agent can stream assistant text/functions *live*
             // instead of waiting for the final `response.completed` envelope.
@@ -449,15 +476,56 @@ async fn process_sse<S>(
             // The fix is to forward the incremental events *as they come* and
             // drop the duplicated list inside `response.completed`.
             "response.output_item.done" => {
-                let Some(item_val) = event.item else { continue };
-                let Ok(item) = serde_json::from_value::<ResponseItem>(item_val) else {
-                    debug!("failed to parse ResponseItem from output_item.done");
-                    continue;
-                };
-
-                let event = ResponseEvent::OutputItemDone(item);
-                if tx_event.send(Ok(event)).await.is_err() {
-                    return;
+                if let Some(item_val) = event.item {
+                    // Try normal parse first
+                    if let Ok(item) = serde_json::from_value::<ResponseItem>(item_val.clone()) {
+                        let event = ResponseEvent::OutputItemDone(item);
+                        if tx_event.send(Ok(event)).await.is_err() {
+                            return;
+                        }
+                    } else {
+                        // Fallback: synthesize WebSearch if provider used a different shape
+                        if item_val.get("type").and_then(|v| v.as_str()) == Some("web_search") {
+                            let id = item_val
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let call_id = item_val
+                                .get("call_id")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let status = item_val
+                                .get("status")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let item = ResponseItem::WebSearch {
+                                id,
+                                call_id,
+                                status,
+                            };
+                            let _ = tx_event.send(Ok(ResponseEvent::OutputItemDone(item))).await;
+                        } else if item_val.get("type").and_then(|v| v.as_str())
+                            == Some("function_call")
+                            && item_val.get("name").and_then(|v| v.as_str()) == Some("web.run")
+                        {
+                            let id = item_val
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let call_id = item_val
+                                .get("call_id")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let item = ResponseItem::WebSearch {
+                                id,
+                                call_id,
+                                status: None,
+                            };
+                            let _ = tx_event.send(Ok(ResponseEvent::OutputItemDone(item))).await;
+                        } else {
+                            debug!("failed to parse ResponseItem from output_item.done");
+                        }
+                    }
                 }
             }
             "response.output_text.delta" => {
@@ -526,13 +594,79 @@ async fn process_sse<S>(
                     };
                 };
             }
+            "response.output_item.added" => {
+                if let Some(item_val) = event.item {
+                    // Try normal parse first
+                    if let Ok(item) = serde_json::from_value::<ResponseItem>(item_val.clone()) {
+                        let _ = tx_event
+                            .send(Ok(ResponseEvent::OutputItemAdded(item)))
+                            .await;
+                    } else {
+                        // Fallback: synthesize WebSearch if provider used a different shape
+                        if item_val.get("type").and_then(|v| v.as_str()) == Some("web_search") {
+                            let id = item_val
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let call_id = item_val
+                                .get("call_id")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let status = item_val
+                                .get("status")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let item = ResponseItem::WebSearch {
+                                id,
+                                call_id,
+                                status,
+                            };
+                            let _ = tx_event
+                                .send(Ok(ResponseEvent::OutputItemAdded(item)))
+                                .await;
+                        } else if item_val.get("type").and_then(|v| v.as_str())
+                            == Some("function_call")
+                            && item_val.get("name").and_then(|v| v.as_str()) == Some("web.run")
+                        {
+                            let id = item_val
+                                .get("id")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let call_id = item_val
+                                .get("call_id")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let item = ResponseItem::WebSearch {
+                                id,
+                                call_id,
+                                status: None,
+                            };
+                            let _ = tx_event
+                                .send(Ok(ResponseEvent::OutputItemAdded(item)))
+                                .await;
+                        } else {
+                            debug!("failed to parse ResponseItem from output_item.added");
+                        }
+                    }
+                }
+            }
             "response.content_part.done"
             | "response.function_call_arguments.delta"
             | "response.in_progress"
-            | "response.output_item.added"
             | "response.output_text.done" => {
                 // Currently, we ignore this event, but we handle it
                 // separately to skip the logging message in the `other` case.
+                if event.kind.as_str() == "response.in_progress" {
+                    if let Some(item_val) = event.item {
+                        if let Ok(item) = serde_json::from_value::<ResponseItem>(item_val) {
+                            if matches!(item, ResponseItem::WebSearch { .. }) {
+                                let _ = tx_event
+                                    .send(Ok(ResponseEvent::OutputItemAdded(item)))
+                                    .await;
+                            }
+                        }
+                    }
+                }
             }
             "response.reasoning_summary_part.added" => {
                 // Boundary between reasoning summary sections (e.g., titles).
