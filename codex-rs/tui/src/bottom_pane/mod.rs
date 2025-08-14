@@ -58,6 +58,9 @@ pub(crate) struct BottomPane<'a> {
     /// True if the active view is the StatusIndicatorView that replaces the
     /// composer during a running task.
     status_view_active: bool,
+
+    /// Last status text used to render the status indicator.
+    last_status_text: String,
 }
 
 pub(crate) struct BottomPaneParams {
@@ -83,6 +86,7 @@ impl BottomPane<'_> {
             ctrl_c_quit_hint: false,
             live_status: None,
             status_view_active: false,
+            last_status_text: "waiting for model".to_string(),
         }
     }
 
@@ -186,6 +190,7 @@ impl BottomPane<'_> {
     /// the StatusIndicatorView so the input pane shows a single-line status
     /// like: `▌ Working waiting for model`.
     pub(crate) fn update_status_text(&mut self, text: String) {
+        self.last_status_text = text.clone();
         let mut handled_by_view = false;
         if let Some(view) = self.active_view.as_mut() {
             if matches!(
@@ -216,6 +221,18 @@ impl BottomPane<'_> {
         } else if !handled_by_view {
             // Ensure any previous overlay is cleared when a modal becomes active.
             self.live_status = None;
+        }
+        self.request_redraw();
+    }
+
+    pub(crate) fn set_status_header(&mut self, header: &str) {
+        if self.status_view_active {
+            let mut v = StatusIndicatorView::new(self.app_event_tx.clone());
+            v.set_header(header.to_string());
+            v.update_text(self.last_status_text.clone());
+            self.active_view = Some(Box::new(v));
+        } else if let Some(status) = self.live_status.as_mut() {
+            status.set_header(header.to_string());
         }
         self.request_redraw();
     }

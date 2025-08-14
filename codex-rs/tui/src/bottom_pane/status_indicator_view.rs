@@ -24,6 +24,10 @@ impl StatusIndicatorView {
     pub fn update_text(&mut self, text: String) {
         self.view.update_text(text);
     }
+
+    pub fn set_header(&mut self, header: String) {
+        self.view.set_header(header);
+    }
 }
 
 impl BottomPaneView<'_> for StatusIndicatorView {
